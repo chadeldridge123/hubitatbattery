@@ -1,135 +1,207 @@
 definition(
-    name: "Battery Monitor",
+    name: "Battery Monitor - CSE",
     namespace: "cse",
     author: "cse",
-    description: "Monitors battery levels and sends alerts if below threshold",
+    description: "Monitors battery levels and silent devices; alerts once per device with a daily reminder",
     category: "My Apps",
-    iconUrl: "https://example.com/icon.png",
-    iconX2Url: "https://example.com/icon@2x.png",
-    version: "1.6"
+    iconUrl: "",
+    iconX2Url: "",
+    version: "1.9"
 )
 
+// v1.9 (2026-12-05): silent-device alert, one threshold box per device, per-device alerts + reminder,
+// debug logging switch (auto-off 30 min), threshold 0 honoured, uneven cron intervals, decimal readings.
+
 preferences {
-    section("Battery Alert Settings") {
-        input "alertThreshold", "number", title: "Default Battery Alert Threshold (%)", required: true, defaultValue: 20
-        input "notificationDevices", "capability.notification", title: "Notification Devices", multiple: true, required: true
-        input "checkInterval", "number", title: "How often to check battery levels and send alerts (in minutes)", required: true, defaultValue: 30
-    }
-    section("Devices with Default Threshold") {
-        input "batteryDevices", "capability.battery", title: "Select Devices", multiple: true, required: true
-    }
-    section("Devices with Custom Threshold") {
-        input "customThresholdDevices", "capability.battery", title: "Select Devices with Custom Thresholds", multiple: true, required: false
-        input "customThresholdValues", "text", title: "Custom Threshold Values (comma-separated, matching order of selected devices, e.g., '15, 25, 30' for Device A=15%, Device B=25%, Device C=30%)", required: false
+    page(name: "mainPage")
+}
+
+def mainPage() {
+    dynamicPage(name: "mainPage", title: "Battery Monitor v1.9", install: true, uninstall: true) {
+        section("Alert settings") {
+            input "alertThreshold", "number", title: "Default low-battery threshold (%)", required: true, defaultValue: 20
+            input "notificationDevices", "capability.notification", title: "Notification devices", multiple: true, required: true
+            input "checkInterval", "number", title: "Check every (minutes)", required: true, defaultValue: 30
+            input "staleHours", "number", title: "Alert when a device has not reported for (hours, 0 = off)", required: true, defaultValue: 24
+            input "reminderHours", "number", title: "Repeat an alert for the same device every (hours, 0 = never)", required: true, defaultValue: 24
+            input "notifyRecovered", "bool", title: "Notify when a device is OK again", defaultValue: false
+        }
+        section("Devices with the default threshold") {
+            input "batteryDevices", "capability.battery", title: "Select devices", multiple: true, required: false
+        }
+        section("Devices with their own threshold") {
+            input "customThresholdDevices", "capability.battery", title: "Select devices", multiple: true, required: false, submitOnChange: true
+            customThresholdDevices?.sort { it.displayName }?.each { d ->
+                input "thr_${d.id}", "number", title: "${d.displayName} threshold (%)", required: false, defaultValue: alertThreshold ?: 20
+            }
+        }
+        section("Actions and logging") {
+            input "triggerNow", "bool", title: "Run battery check now?", defaultValue: false, submitOnChange: true
+            input "logEnable", "bool", title: "Debug logging (turns itself off after 30 minutes)", defaultValue: false
+        }
     }
 }
 
 def installed() {
-    log.debug "Installed with settings: ${settings}"
+    log.info "Installed"
     initialize()
 }
 
 def updated() {
-    log.debug "Updated with settings: ${settings}"
+    log.info "Updated"
+    unschedule()
     unsubscribe()
+    migrateOldThresholds()
     initialize()
 }
 
 def initialize() {
-    scheduleCheckBatteryLevels()
-    state.lastNotificationTime = null // Reset notification timer on initialization
-    checkBatteryLevels()
+    def interval = toInt(checkInterval) ?: 30
+    if (interval < 1) {
+        log.warn "checkInterval must be at least 1 minute. Using 30."
+        interval = 30
+    }
+    if (state.alerted == null) state.alerted = [:]
+    state.remove("lastNotificationTime")   // v1.8 global cooldown, no longer used
+    if (logEnable) runIn(1800, "logsOff")
+    validateDeviceSelections()
+    scheduleCheckBatteryLevels(interval)
+    if (triggerNow) {
+        app.updateSetting("triggerNow", [value: false, type: "bool"])
+        checkBatteryLevels()
+    }
 }
 
-def scheduleCheckBatteryLevels() {
-    if (checkInterval < 60) {
-        // If the interval is less than 60 minutes, schedule as usual
-        def cronExpression = "0 0/${checkInterval} * * * ?"
-        schedule(cronExpression, "checkBatteryLevels")
-    } else if (checkInterval <= 1440) {
-        // For intervals between 60 minutes and 24 hours
-        def hours = (checkInterval / 60).toInteger()
-        def remainingMinutes = checkInterval % 60
+def logsOff() {
+    log.info "Debug logging turned off"
+    app.updateSetting("logEnable", [value: false, type: "bool"])
+}
 
-        if (remainingMinutes == 0) {
-            // Whole-hour intervals
-            def cronExpression = "0 0 0/${hours} * * ?"
-            schedule(cronExpression, "checkBatteryLevels")
-        } else {
-            // Mixed hour and minute intervals not supported directly in cron
-            def totalSeconds = checkInterval * 60
-            runIn(totalSeconds, "checkBatteryLevels", [overwrite: false])
-            log.info "Scheduled with runIn for ${checkInterval} minutes (${totalSeconds} seconds)."
+def logDebug(msg) {
+    if (logEnable) log.debug msg
+}
+
+// v1.8 kept custom thresholds as a comma list in the order of the selected devices; copy them once into the
+// per-device boxes (only where a box is still empty), then drop the old setting.
+def migrateOldThresholds() {
+    if (!customThresholdValues || !customThresholdDevices) return
+    def values = customThresholdValues.split(",").collect { it.trim() }
+    customThresholdDevices.eachWithIndex { d, idx ->
+        if (idx < values.size() && values[idx].isNumber() && settings["thr_${d.id}"] == null) {
+            app.updateSetting("thr_${d.id}", [value: values[idx].toInteger(), type: "number"])
+            log.info "Migrated threshold ${values[idx]}% for ${d.displayName} - check it on the app page"
         }
+    }
+    app.removeSetting("customThresholdValues")
+    app.removeSetting("alertCooldownMinutes")
+}
+
+def validateDeviceSelections() {
+    if (batteryDevices && customThresholdDevices) {
+        def dup = batteryDevices*.id.intersect(customThresholdDevices*.id)
+        if (dup) log.warn "Devices ${dup} are in both lists; their own threshold is used."
+    }
+    if (!batteryDevices && !customThresholdDevices) log.warn "No devices selected to monitor."
+}
+
+def scheduleCheckBatteryLevels(interval) {
+    state.useRunIn = false
+    if (interval < 60 && 60 % interval == 0) {
+        schedule("0 0/${interval} * * * ?", "checkBatteryLevels")
+        log.info "Battery check every ${interval} minute(s) via cron."
+    } else if (interval % 60 == 0 && interval <= 1440 && 24 % (interval / 60).toInteger() == 0) {
+        def hours = (interval / 60).toInteger()
+        // 1440 min: "0/24" is not a valid hour step (the v1.8 bug that forced 1439), so daily = midnight
+        schedule(hours == 24 ? "0 0 0 * * ?" : "0 0 0/${hours} * * ?", "checkBatteryLevels")
+        log.info "Battery check every ${hours} hour(s) via cron."
     } else {
-        // For intervals greater than 24 hours
-        def totalSeconds = checkInterval * 60
-        runIn(totalSeconds, "checkBatteryLevels", [overwrite: false])
-        log.info "Scheduled with runIn for ${checkInterval} minutes (${totalSeconds} seconds)."
+        // intervals that don't divide the hour/day evenly: runIn, re-armed after each run
+        state.useRunIn = true
+        runIn(interval * 60, "checkBatteryLevels")
+        log.info "Battery check in ${interval} minute(s) via runIn."
     }
+    state.checkIntervalSeconds = interval * 60
 }
 
-def parseCustomThresholds() {
-    def thresholds = [:]
-    if (customThresholdDevices && customThresholdValues) {
-        def devices = customThresholdDevices.collect { it.displayName }
-        def values = customThresholdValues.split(",").collect { it.trim().toInteger() }
-
-        if (devices.size() == values.size()) {
-            devices.eachWithIndex { deviceName, idx ->
-                thresholds[deviceName] = values[idx]
-            }
-        } else {
-            log.warn "Custom thresholds configuration mismatch: device and value counts do not match."
-        }
-    }
-    return thresholds
+def thresholdFor(d) {
+    def t = toInt(settings["thr_${d.id}"])
+    return (t != null) ? t : toInt(alertThreshold)
 }
 
 def checkBatteryLevels() {
-    log.debug "Checking battery levels..."
-
-    def thresholds = parseCustomThresholds()
-    def lowBatteryDevices = []
-
-    batteryDevices.each { device ->
-        def batteryLevel = device.currentValue("battery")
-
-        if (batteryLevel == null) {
-            log.warn "${device.displayName} does not report battery level."
-            return
-        }
-
-        def deviceThreshold = thresholds[device.displayName] ?: alertThreshold
-        log.debug "${device.displayName}: ${batteryLevel}%, Threshold: ${deviceThreshold}%"
-
-        if (batteryLevel < deviceThreshold) {
-            lowBatteryDevices << [name: device.displayName, level: batteryLevel]
-        }
+    logDebug "Checking battery levels..."
+    def customIds = customThresholdDevices ? (customThresholdDevices*.id as Set) : ([] as Set)
+    def devices = []
+    batteryDevices?.each { d ->
+        if (customIds.contains(d.id)) logDebug "Skipping ${d.displayName} in default list (own threshold)."
+        else devices << [dev: d, thr: toInt(alertThreshold)]
     }
+    customThresholdDevices?.each { d -> devices << [dev: d, thr: thresholdFor(d)] }
 
-    if (lowBatteryDevices) {
-        sendAlert(lowBatteryDevices)
-    } else {
-        log.debug "All devices are above their respective thresholds."
+    def problems = [:]   // device id -> text
+    devices.each { e ->
+        def p = checkDevice(e.dev, e.thr)
+        if (p) problems[e.dev.id.toString()] = p
     }
+    sendAlerts(problems, devices.collectEntries { [(it.dev.id.toString()): it.dev.displayName] })
+
+    if (state.useRunIn) runIn(state.checkIntervalSeconds, "checkBatteryLevels")
 }
 
-def sendAlert(lowBatteryDevices) {
-    def message = "Low battery alert:\n" + lowBatteryDevices.collect {
-        "${it.name}: ${it.level}%"
-    }.join("\n")
-
-    log.debug message
-
-    if (notificationDevices) {
-        notificationDevices.each { device ->
-            device.deviceNotification(message)
+// returns a problem text or null
+def checkDevice(d, threshold) {
+    def stale = toInt(staleHours) ?: 0
+    if (stale > 0) {
+        def last = d.getLastActivity()
+        if (last == null || (now() - last.time) > stale * 3600000L) {
+            def ago = last ? "${((now() - last.time) / 3600000L).toInteger()} h" : "never"
+            return "${d.displayName}: no report for ${ago} (battery may be dead)"
         }
-    } else {
-        log.warn "No notification devices selected to send alerts."
     }
+    def raw = d.currentValue("battery")
+    def level = toInt(raw)
+    if (level == null) {
+        log.warn "${d.displayName} returned an invalid battery level: ${raw}"
+        return null
+    }
+    logDebug "${d.displayName}: ${level}% (threshold: ${threshold}%)"
+    return (threshold != null && level < threshold) ? "${d.displayName}: ${level}% (threshold ${threshold}%)" : null
+}
 
-    // Reset the notification timer after every alert
-    state.lastNotificationTime = new Date().time
+// alert once per device when it becomes a problem, then every reminderHours while it stays one
+def sendAlerts(problems, names) {
+    def nowMs = now()
+    def remindMs = (toInt(reminderHours) ?: 0) * 3600000L
+    def alerted = state.alerted ?: [:]
+    def lines = []
+    problems.each { id, text ->
+        def last = alerted[id]
+        if (last == null || (remindMs > 0 && nowMs - (last as Long) >= remindMs)) {
+            lines << text
+            alerted[id] = nowMs
+        }
+    }
+    def recovered = alerted.keySet().findAll { !problems.containsKey(it) }
+    recovered.each { id ->
+        alerted.remove(id)
+        if (notifyRecovered && names[id]) lines << "${names[id]}: OK again"
+    }
+    state.alerted = alerted
+    if (!lines) {
+        logDebug "Nothing new to report (${problems.size()} device(s) already alerted)."
+        return
+    }
+    def message = "Battery Monitor:\n" + lines.join("\n")
+    logDebug "Sending: ${message}"
+    if (notificationDevices) notificationDevices.each { it.deviceNotification(message) }
+    else log.warn "No notification devices configured - alert not sent."
+}
+
+def toInt(v) {
+    if (v == null) return null
+    try {
+        return new BigDecimal(v.toString().trim()).intValue()
+    } catch (e) {
+        return null
+    }
 }
