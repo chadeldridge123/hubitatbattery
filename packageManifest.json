@@ -1,11 +1,11 @@
 {
   "packageName": "Easy Battery Monitor",
   "author": "chadeldridge123",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "minimumHEVersion": "2.3.0",
   "dateReleased": "2026-12-05",
   "documentationLink": "https://github.com/chadeldridge123/hubitatbattery",
-  "releaseNotes": "1.9.1: renamed to Easy Battery Monitor (app type 'Battery Monitor'). 1.9.0: alert when a device stops reporting, one threshold per device, one alert per device with a reminder, debug logging switch, daily (1440 min) schedule fixed.",
+  "releaseNotes": "1.9.2: app name set to Easy Battery Monitor after Done (open the app and press Done once). 1.9.1: renamed to Easy Battery Monitor (app type 'Battery Monitor'). 1.9.0: alert when a device stops reporting, one threshold per device, one alert per device with a reminder, debug logging switch, daily (1440 min) schedule fixed.",
   "apps": [
     {
       "id": "959070e0-5647-40e6-bf0d-b6292088bded",

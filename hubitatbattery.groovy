@@ -8,7 +8,7 @@ definition(
     iconX2Url: "",
     importUrl: "https://raw.githubusercontent.com/chadeldridge123/hubitatbattery/main/hubitatbattery.groovy",
     documentationLink: "https://github.com/chadeldridge123/hubitatbattery",
-    version: "1.9.1"
+    version: "1.9.2"
 )
 
 // v1.9 (2026-12-05): silent-device alert, one threshold box per device, per-device alerts + reminder,
@@ -19,7 +19,7 @@ preferences {
 }
 
 def mainPage() {
-    dynamicPage(name: "mainPage", title: "Easy Battery Monitor v1.9.1", install: true, uninstall: true) {
+    dynamicPage(name: "mainPage", title: "Easy Battery Monitor v1.9.2", install: true, uninstall: true) {
         section("Name") {
             label title: "App name", required: false, defaultValue: "Easy Battery Monitor"
         }
@@ -66,8 +66,9 @@ def initialize() {
         log.warn "checkInterval must be at least 1 minute. Using 30."
         interval = 30
     }
-    // v1.9.1: app renamed; give instances that still carry an old default name the new one
-    if (!app.label || app.label in ["Battery Monitor - CSE", "Battery Monitor"]) app.updateLabel("Easy Battery Monitor")
+    // App name: the hub fills an empty name box with the type name ("Battery Monitor") after Done, so set ours a
+    // moment later. A name you typed yourself is kept.
+    runIn(3, "fixLabel")
     if (state.alerted == null) state.alerted = [:]
     state.remove("lastNotificationTime")   // v1.8 global cooldown, no longer used
     if (logEnable) runIn(1800, "logsOff")
@@ -76,6 +77,13 @@ def initialize() {
     if (triggerNow) {
         app.updateSetting("triggerNow", [value: false, type: "bool"])
         checkBatteryLevels()
+    }
+}
+
+def fixLabel() {
+    if (!app.label || app.label in ["Battery Monitor - CSE", "Battery Monitor"]) {
+        app.updateLabel("Easy Battery Monitor")
+        log.info "App name set to Easy Battery Monitor"
     }
 }
 
