@@ -1,15 +1,15 @@
 {
-  "packageName": "Battery Monitor - CSE",
+  "packageName": "Easy Battery Monitor",
   "author": "chadeldridge123",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "minimumHEVersion": "2.3.0",
   "dateReleased": "2026-12-05",
   "documentationLink": "https://github.com/chadeldridge123/hubitatbattery",
-  "releaseNotes": "1.9.0: alert when a device stops reporting, one threshold per device, one alert per device with a reminder, debug logging switch, daily (1440 min) schedule fixed.",
+  "releaseNotes": "1.9.1: renamed to Easy Battery Monitor (app type 'Battery Monitor'). 1.9.0: alert when a device stops reporting, one threshold per device, one alert per device with a reminder, debug logging switch, daily (1440 min) schedule fixed.",
   "apps": [
     {
       "id": "959070e0-5647-40e6-bf0d-b6292088bded",
-      "name": "Battery Monitor - CSE",
+      "name": "Battery Monitor",
       "namespace": "cse",
       "location": "https://raw.githubusercontent.com/chadeldridge123/hubitatbattery/main/hubitatbattery.groovy",
       "required": true,

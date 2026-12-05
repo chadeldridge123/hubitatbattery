@@ -1,5 +1,5 @@
 definition(
-    name: "Battery Monitor - CSE",
+    name: "Battery Monitor",
     namespace: "cse",
     author: "cse",
     description: "Monitors battery levels and silent devices; alerts once per device with a daily reminder",
@@ -8,7 +8,7 @@ definition(
     iconX2Url: "",
     importUrl: "https://raw.githubusercontent.com/chadeldridge123/hubitatbattery/main/hubitatbattery.groovy",
     documentationLink: "https://github.com/chadeldridge123/hubitatbattery",
-    version: "1.9"
+    version: "1.9.1"
 )
 
 // v1.9 (2026-12-05): silent-device alert, one threshold box per device, per-device alerts + reminder,
@@ -19,7 +19,10 @@ preferences {
 }
 
 def mainPage() {
-    dynamicPage(name: "mainPage", title: "Battery Monitor v1.9", install: true, uninstall: true) {
+    dynamicPage(name: "mainPage", title: "Easy Battery Monitor v1.9.1", install: true, uninstall: true) {
+        section("Name") {
+            label title: "App name", required: false, defaultValue: "Easy Battery Monitor"
+        }
         section("Alert settings") {
             input "alertThreshold", "number", title: "Default low-battery threshold (%)", required: true, defaultValue: 20
             input "notificationDevices", "capability.notification", title: "Notification devices", multiple: true, required: true
@@ -63,6 +66,8 @@ def initialize() {
         log.warn "checkInterval must be at least 1 minute. Using 30."
         interval = 30
     }
+    // v1.9.1: app renamed; give instances that still carry an old default name the new one
+    if (!app.label || app.label in ["Battery Monitor - CSE", "Battery Monitor"]) app.updateLabel("Easy Battery Monitor")
     if (state.alerted == null) state.alerted = [:]
     state.remove("lastNotificationTime")   // v1.8 global cooldown, no longer used
     if (logEnable) runIn(1800, "logsOff")
@@ -193,7 +198,7 @@ def sendAlerts(problems, names) {
         logDebug "Nothing new to report (${problems.size()} device(s) already alerted)."
         return
     }
-    def message = "Battery Monitor:\n" + lines.join("\n")
+    def message = "${app.label ?: 'Easy Battery Monitor'}:\n" + lines.join("\n")
     logDebug "Sending: ${message}"
     if (notificationDevices) notificationDevices.each { it.deviceNotification(message) }
     else log.warn "No notification devices configured - alert not sent."
