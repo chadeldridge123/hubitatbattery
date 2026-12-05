@@ -6,6 +6,8 @@ definition(
     category: "My Apps",
     iconUrl: "",
     iconX2Url: "",
+    importUrl: "https://raw.githubusercontent.com/chadeldridge123/hubitatbattery/main/hubitatbattery.groovy",
+    documentationLink: "https://github.com/chadeldridge123/hubitatbattery",
     version: "1.9"
 )
 
